@@ -128,5 +128,70 @@ class OpenForkWindowTest(unittest.TestCase):
         tab.assert_not_called()
 
 
+class ForkVsBackgroundTest(unittest.TestCase):
+    """A backgrounded session also arrives as source "fork"; state.json splits them."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="fkb")
+        self.claude_dir = Path(self.tmp.name)
+        self.addCleanup(self.tmp.cleanup)
+        for target, value in [
+            ("CLAUDE_DIR", self.claude_dir),
+            ("detect_project", lambda cwd: "anathesmelt"),
+        ]:
+            patcher = mock.patch.object(fork_window, target, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        patcher = mock.patch.object(fork_window.sys, "platform", "darwin")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _job(self, state):
+        job = self.claude_dir / "jobs" / "1f8b2155"
+        job.mkdir(parents=True)
+        if state is not None:
+            (job / "state.json").write_text(json.dumps(state))
+
+    def _open(self, **flags):
+        data = {"source": "fork", "session_id": "1f8b2155-aaaa-bbbb-cccc-000000000000", "cwd": "/tmp"}
+        with mock.patch.object(fork_window, "open_fork_in_shellomancy", return_value=True) as tab:
+            result = fork_window.open_fork_window(data, **flags)
+        return result, tab
+
+    def test_real_fork_opens_with_fork_glyph(self):
+        self._job({"forkParentSessionId": "67d0f23a-0000", "template": "bg"})
+        result, tab = self._open(on_background=False)
+        self.assertEqual(result, "shellomancy")
+        self.assertEqual(tab.call_args.args[-1], "fork")
+
+    def test_real_fork_skipped_when_on_fork_off(self):
+        self._job({"forkParentSessionId": "67d0f23a-0000"})
+        result, tab = self._open(on_fork=False)
+        self.assertIsNone(result)
+        tab.assert_not_called()
+
+    def test_background_move_opens_as_background(self):
+        self._job({"template": "bg", "sessionId": "1f8b2155-aaaa", "resumeSessionId": "1f8b2155-aaaa"})
+        result, tab = self._open(on_fork=False)
+        self.assertEqual(result, "shellomancy")
+        self.assertEqual(tab.call_args.args[-1], "background")
+
+    def test_background_move_skipped_when_on_background_off(self):
+        self._job({"template": "bg"})
+        result, tab = self._open(on_background=False)
+        self.assertIsNone(result)
+        tab.assert_not_called()
+
+    def test_missing_state_counts_as_fork(self):
+        self._job(None)
+        self.assertEqual(fork_window.job_kind("1f8b2155"), "fork")
+        result, _ = self._open(on_background=False)
+        self.assertEqual(result, "shellomancy")
+
+    def test_titles(self):
+        self.assertEqual(fork_window._tab_title("p", "1f8b2155", "fork"), "⑂ p 1f8b2155")
+        self.assertEqual(fork_window._tab_title("p", "1f8b2155", "background"), "⇣ p 1f8b2155")
+
+
 if __name__ == "__main__":
     unittest.main()

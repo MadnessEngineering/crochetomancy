@@ -20,7 +20,14 @@ Warp quirks (verified against Warp v0.2025.10.29):
 
 Skips silently unless: macOS, Warp installed, source == "fork", and the
 session is a background job (has `<config dir>/jobs/<id8>/`) — a foreground
-fork is already in front of you. The config dir follows CLAUDE_CONFIG_DIR, so
+fork is already in front of you.
+
+Moving a session to the background (not forking it) also arrives as
+SessionStart source "fork" with a job dir, so it opens a tab too. The job's
+state.json tells them apart: a real fork carries `forkParentSessionId`, a
+backgrounded session doesn't. Each kind has its own switch in hooks_config:
+`fork_window_on_fork` and `fork_window_on_background` (both default on). A
+backgrounded tab is titled `⇣ <project> <id8>` instead of `⑂`. The config dir follows CLAUDE_CONFIG_DIR, so
 a fork from a profile alias (`emclau`) attaches back into that profile.
 
 Shellomancy (our Warp fork) first: when a Shellomancy app with local control is
@@ -79,6 +86,21 @@ def _prune_old_configs():
             pass
 
 
+def job_kind(short_id):
+    """"fork" or "background", from the job's state.json. Unreadable or
+    missing state counts as a fork, the case this hook was built for."""
+    try:
+        state = json.loads((CLAUDE_DIR / "jobs" / short_id / "state.json").read_text())
+    except Exception:
+        return "fork"
+    return "fork" if state.get("forkParentSessionId") else "background"
+
+
+def _tab_title(project, short_id, kind):
+    glyph = "⇣" if kind == "background" else "⑂"
+    return f"{glyph} {project} {short_id}"
+
+
 def _attach_command(short_id):
     claude = shutil.which("claude") or "claude"
     attach = f"{shlex.quote(claude)} attach {short_id}"
@@ -103,7 +125,7 @@ def _shellomancy_client():
     return shellomancy_client
 
 
-def open_fork_in_shellomancy(short_id, cwd, project, color):
+def open_fork_in_shellomancy(short_id, cwd, project, color, kind="fork"):
     """Open the fork as a Shellomancy tab. True only if the app accepted it."""
     client = _shellomancy_client()
     if client is None:
@@ -114,7 +136,7 @@ def open_fork_in_shellomancy(short_id, cwd, project, color):
         client.open_tab(
             command=_attach_command(short_id),
             cwd=str(cwd),
-            title=f"⑂ {project} {short_id}",
+            title=_tab_title(project, short_id, kind),
             color=WARP_TAB_COLORS.get(color, "blue"),
         )
         return True
@@ -122,7 +144,7 @@ def open_fork_in_shellomancy(short_id, cwd, project, color):
         return False
 
 
-def _write_launch_config(short_id, cwd, project, color):
+def _write_launch_config(short_id, cwd, project, color, kind="fork"):
     # JSON strings are valid YAML scalars — sidesteps quoting paths/titles by hand.
     def q(s): return json.dumps(s, ensure_ascii=False)
     attach = _attach_command(short_id)
@@ -133,7 +155,7 @@ def _write_launch_config(short_id, cwd, project, color):
         f"name: {stem}",
         "windows:",
         "  - tabs:",
-        f"      - title: {q(f'⑂ {project} {short_id}')}",
+        f"      - title: {q(_tab_title(project, short_id, kind))}",
         f"        color: {WARP_TAB_COLORS.get(color, 'blue')}",
         "        layout:",
         f"          cwd: {q(str(cwd))}",
@@ -145,9 +167,10 @@ def _write_launch_config(short_id, cwd, project, color):
     return path
 
 
-def open_fork_window(input_data, use_shellomancy=True):
+def open_fork_window(input_data, use_shellomancy=True, on_fork=True, on_background=True):
     """Returns "shellomancy" when a Shellomancy tab opened, the launch config
-    path when a Warp window was requested, else None."""
+    path when a Warp window was requested, else None. `on_fork` /
+    `on_background` switch each kind of job off on its own."""
     try:
         if sys.platform != "darwin" or input_data.get("source") != "fork":
             return None
@@ -155,16 +178,19 @@ def open_fork_window(input_data, use_shellomancy=True):
         short_id = session_id[:8]
         if not SHORT_ID_RE.fullmatch(short_id) or not (CLAUDE_DIR / "jobs" / short_id).is_dir():
             return None
+        kind = job_kind(short_id)
+        if not (on_fork if kind == "fork" else on_background):
+            return None
         cwd = input_data.get("cwd") or str(Path.cwd())
         project = detect_project(cwd)
         color = color_for_project(project)
-        if use_shellomancy and open_fork_in_shellomancy(short_id, cwd, project, color):
+        if use_shellomancy and open_fork_in_shellomancy(short_id, cwd, project, color, kind):
             return "shellomancy"
         if not warp_installed():
             return None
         LAUNCH_DIR.mkdir(parents=True, exist_ok=True)
         _prune_old_configs()
-        path = _write_launch_config(short_id, cwd, project, color)
+        path = _write_launch_config(short_id, cwd, project, color, kind)
         # Detached delay: a brand-new config isn't resolvable until Warp's
         # file watcher indexes it (immediate opens silently no-op ~half the time).
         subprocess.Popen(

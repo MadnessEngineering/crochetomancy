@@ -534,7 +534,12 @@ def main():
         if _cfg('session_color'):
             apply_session_color(input_data)
         if _cfg('fork_warp_window'):
-            open_fork_window(input_data, use_shellomancy=_cfg('fork_shellomancy'))
+            open_fork_window(
+                input_data,
+                use_shellomancy=_cfg('fork_shellomancy'),
+                on_fork=_cfg('fork_window_on_fork'),
+                on_background=_cfg('fork_window_on_background'),
+            )
         hook_output = {
             "hookEventName": "SessionStart",
             "sessionTitle": session_title,
