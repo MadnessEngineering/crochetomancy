@@ -79,7 +79,7 @@ whole thing at a throwaway directory, which is how the install paths are tested.
 
 | Hook | Event | Does |
 |---|---|---|
-| `session_start.py` | SessionStart | Refreshes the flag config, optional `git pull` of main, builds todo + git context, sets the session title, publishes retained session/git context |
+| `session_start.py` | SessionStart | Refreshes the flag config, optional `git pull` of main, builds todo + git context, sets the session title (per `session_title`), publishes retained session/git context |
 | `user_prompt_submit.py` | UserPromptSubmit | Stores each prompt, names the agent via local Ollama (Anthropic fallback), injects active Omnispindle todos |
 | `pre_tool_use.py` | PreToolUse | Activity heartbeat + tool-call logging |
 | `post_tool_use.py` | PostToolUse | Result logging, heartbeat, agent/tool correlation ids |
@@ -142,6 +142,17 @@ install with no config file behaves exactly as it always did.
 | `stop_mqtt` | mqtt | Stop-hook publish |
 | `task_mqtt` | mqtt | Task created/completed publishes |
 | `tts_notify` | (telemetry) | Spoken subagent-completion announcements |
+
+`session_title` is a string, not a bool, and no group owns it. It decides when
+the hooks set the visible session title (full UUID, `· slug` once named):
+
+| Value | Behavior |
+|---|---|
+| `"once"` (default) | Only while the session has no title; never replaces a rename, an app-set title or Claude's ai-title |
+| `"off"` / `false` | Never set a title — Claude's own ai-title shows |
+| `"always"` / `true` | Every SessionStart, the old behavior — clobbers renames on resume |
+
+MQTT and Mongo get the UUID `session_title` regardless.
 
 ### Remote control
 

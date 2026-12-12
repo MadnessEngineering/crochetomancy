@@ -35,6 +35,7 @@ from utils.fork_window import open_fork_window
 from utils.omnispindle_db import omnispindle_user_db_name
 from utils.injected_todos import clear_shown
 from utils import session_store
+from utils.session_title import DEFAULT_MODE as TITLE_DEFAULT, may_set_title
 
 try:
     from dotenv import load_dotenv
@@ -487,8 +488,8 @@ def main():
         if source in ('compact', 'clear'):
             clear_shown(session_id)
 
-        # Visible chat name: full UUID (+ slug on resume). Stamp into input_data so it
-        # reaches the Mongo doc too.
+        # Chat name: full UUID (+ slug on resume). Stamp into input_data so it
+        # reaches the Mongo doc too; whether it becomes the visible title is gated below.
         session_title = build_session_title(session_id)
         input_data['session_title'] = session_title
 
@@ -540,10 +541,12 @@ def main():
                 on_fork=_cfg('fork_window_on_fork'),
                 on_background=_cfg('fork_window_on_background'),
             )
-        hook_output = {
-            "hookEventName": "SessionStart",
-            "sessionTitle": session_title,
-        }
+        hook_output = {"hookEventName": "SessionStart"}
+        # Visible title only per the session_title policy (default: never
+        # replace a title the user, app or Claude already set).
+        if may_set_title(_cfg('session_title', TITLE_DEFAULT),
+                         input_data.get('transcript_path'), session_id, session_title):
+            hook_output["sessionTitle"] = session_title
         if additional_context:
             hook_output["additionalContext"] = additional_context
         print(json.dumps({"hookSpecificOutput": hook_output}))

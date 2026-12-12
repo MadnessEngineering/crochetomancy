@@ -22,6 +22,7 @@ from utils.session_color import apply_session_color
 from utils.omnispindle_db import omnispindle_user_db_name
 from utils.injected_todos import load_shown, save_shown
 from utils import session_store
+from utils.session_title import DEFAULT_MODE as TITLE_DEFAULT, may_set_title
 
 try:
     from dotenv import load_dotenv
@@ -372,7 +373,10 @@ def main():
         hook_output = {"hookEventName": "UserPromptSubmit"}
 
         if args.name_agent and session_data and session_data.get("agent_name"):
-            hook_output["sessionTitle"] = f"{session_id} · {session_data['agent_name']}"
+            title = f"{session_id} · {session_data['agent_name']}"
+            if may_set_title(_cfg('session_title', TITLE_DEFAULT),
+                             input_data.get('transcript_path'), session_id, title):
+                hook_output["sessionTitle"] = title
 
         if args.inject_context and _cfg('context_injection'):
             project = detect_project()
