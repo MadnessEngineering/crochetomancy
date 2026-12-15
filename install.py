@@ -43,9 +43,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from shutil import which
 
+from utils.flags import resolve as resolve_flag  # the hooks' own reader, stdlib
+
 MANIFEST_FILE = "loadout-manifest.json"
+FLAGS_FILE = "flags.json"
 SIDECAR_FILE = ".madness-loadout.json"
 HOOKS_CONFIG_FILE = "hooks_config.json"
+REMOTE_CONFIG_FILE = "hooks_config.remote.json"
 SETTINGS_FILE = "settings.json"
 DEFAULT_PATH_TOKEN = "{{HOOKS_DIR}}"
 INSTALLER_ID = "install.py"
@@ -591,6 +595,71 @@ def cmd_uninstall(args):
     return 0
 
 
+def _valid(setting, value):
+    """The settings spec's check, for marking a stored value the hooks misread."""
+    kind = setting.get("type")
+    if kind == "bool":
+        return isinstance(value, bool)
+    if kind == "enum":
+        return value in (setting.get("choices") or [])
+    if kind == "string":
+        return isinstance(value, str)
+    if kind == "integer":
+        return isinstance(value, int) and not isinstance(value, bool)
+    return True
+
+
+def _read_layer(path, label):
+    """A layer file for display: missing or broken reads as empty, with a note."""
+    try:
+        data = read_json(path, default={}, label=label)
+    except InstallError as e:
+        print("   %s %s — treated as empty" % (NO, e))
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def print_flags(paths, manifest, config):
+    """Every switch in flags.json: the value the hooks get, the layer it came
+    from, and the group that installs it (`—`: no group writes it; change it
+    with madctl or by hand). `madctl flags` shows the same and edits it."""
+    remote_path = paths["claude_dir"] / REMOTE_CONFIG_FILE
+    print("\n  Flags (local %s · remote cache %s)" % (paths["hooks_config"], remote_path))
+    registry = _read_layer(paths["hooks_dir"] / FLAGS_FILE, FLAGS_FILE)
+    settings = registry.get("settings")
+    if not isinstance(settings, dict) or not settings:
+        # An old clone: fall back to the flags the groups own, defaulting on.
+        print("   %s no %s in %s — showing installer-managed flags only"
+              % (NO, FLAGS_FILE, paths["hooks_dir"]))
+        settings = {f: {"type": "bool", "default": True} for f in all_managed_flags(manifest)}
+    remote = _read_layer(remote_path, REMOTE_CONFIG_FILE)
+    layers = [("local", "local", config), ("remote", "remote", remote)]
+
+    owners = {}
+    for name, group in groups_of(manifest).items():
+        for flag in group.get("flags") or []:
+            owners.setdefault(flag, []).append(name.lstrip("_"))
+
+    width = max(len(k) for k in settings)
+    print("     %-*s  %-7s %-8s %s" % (width, "flag", "value", "source", "installed by"))
+    for key, setting in settings.items():
+        value, source = resolve_flag(settings, layers, key)
+        if not _valid(setting, value):
+            mark, shown = NO, "%s (invalid)" % json.dumps(value)
+        elif isinstance(value, bool):
+            mark, shown = (OK, "on") if value else (NO, "off")
+        else:
+            mark, shown = DOT, str(value)
+        print("   %s %-*s  %-7s %-8s %s" % (
+            mark, width, key, shown, source, ",".join(owners.get(key, [])) or "—"))
+
+    strangers = sorted(k for k in set(config) | set(remote) if k not in settings)
+    if strangers:
+        print("   %s not in %s (typo or retired, the hooks ignore them): %s"
+              % (DOT, FLAGS_FILE, ", ".join(strangers)))
+    print("   %s change one: madctl flags set <flag> <value> (madness-sdk)" % DOT)
+
+
 def cmd_status(args):
     paths = resolve_paths(args.home, args.hooks_dir)
     sidecar = read_sidecar(paths)
@@ -658,17 +727,7 @@ def cmd_status(args):
             for command in commands:
                 print("       %s %s" % (OK if command in wired else NO, command))
 
-    print("\n  Flags (%s)" % paths["hooks_config"])
-    if not config:
-        print("   %s no config file — every flag reads as ON (hook defaults)" % DOT)
-    for flag in all_managed_flags(manifest):
-        if flag in config:
-            print("   %s %s" % (OK if config[flag] else NO, flag))
-        else:
-            print("   %s %s (absent → ON by default)" % (DOT, flag))
-    strangers = [k for k in config if k not in all_managed_flags(manifest)]
-    if strangers:
-        print("   %s unmanaged keys preserved: %s" % (DOT, ", ".join(sorted(strangers))))
+    print_flags(paths, manifest, config)
 
     known = dict(public_groups(manifest))
     label_groups = [

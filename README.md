@@ -135,7 +135,9 @@ The highest layer that names a switch wins, and `null` means "not set". The
 guards (`guard_*`) are `remote: false`: a remote value for them is ignored, so
 nobody on the broker can switch a guard off. Values are taken as written, so a
 hand-typed `"off"` for a bool reads as truthy; `madctl flags` marks such values
-invalid. `install.py` still writes the flags its groups own into the local file.
+invalid. `install.py` still writes the flags its groups own into the local file,
+and `install.py status` lists every switch in `flags.json` with the value the
+hooks get, its source, and the group that installs it (`—` for none).
 
 `madctl flags` lists all of them with value and source. Groups: `core`,
 `guard`, `omnispindle`, `mongo`, `mqtt`, `telemetry`, `session`,
