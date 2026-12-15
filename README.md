@@ -120,31 +120,30 @@ A `.env` in the working directory is loaded when `python-dotenv` is installed.
 
 ## Feature flags
 
-`~/.claude/hooks_config.json` is the runtime switchboard. The installer writes
-the flags the selected groups own; **a missing key reads as on**, so a hand-made
-install with no config file behaves exactly as it always did.
+Every switch the hooks read is defined once, in [`flags.json`](flags.json): its
+type, default, group and meaning. It follows madness-sdk's settings spec, and
+`utils/flags.py` is the reader every hook's `_cfg` calls. Change switches with
+`madctl flags` (madness-sdk), or by hand:
 
-| Flag | Group | Gates |
+| Layer | File | Written by |
 |---|---|---|
-| `autocommit` | core | Stop-hook autocommit |
-| `auto_pull_main` | core | `git pull` of main at session start |
-| `context_injection` | omnispindle | Todo context injected into prompts |
-| `task_sync` | omnispindle | Claude tasks mirrored into Omnispindle todos |
-| `mongo_logging` | mongo | All MongoDB writes |
-| `usage_stats` | mongo, mqtt | Token/usage summaries attached to payloads |
-| `activity_heartbeat` | mqtt | Per-tool-call heartbeat |
-| `session_mqtt` | mqtt | Session start/end + retained session & git context |
-| `notification_mqtt` | mqtt | Notification + tool-failure publishes |
-| `subagent_mqtt` | mqtt | Subagent start/stop spans |
-| `compact_mqtt` | mqtt | Pre/post compaction publishes |
-| `permission_mqtt` | mqtt | Permission request/denied publishes |
-| `teammate_idle_mqtt` | mqtt | Idle-agent publishes |
-| `stop_mqtt` | mqtt | Stop-hook publish |
-| `task_mqtt` | mqtt | Task created/completed publishes |
-| `tts_notify` | (telemetry) | Spoken subagent-completion announcements |
+| default | `flags.json` | this repo |
+| local | `~/.claude/hooks_config.json` | the installer, hand edits, `madctl flags set` |
+| remote | `~/.claude/hooks_config.remote.json` | `session_start.py`, caching the retained MQTT message |
 
-`session_title` is a string, not a bool, and no group owns it. It decides when
-the hooks set the visible session title (full UUID, `· slug` once named):
+The highest layer that names a switch wins, and `null` means "not set". The
+guards (`guard_*`) are `remote: false`: a remote value for them is ignored, so
+nobody on the broker can switch a guard off. Values are taken as written, so a
+hand-typed `"off"` for a bool reads as truthy; `madctl flags` marks such values
+invalid. `install.py` still writes the flags its groups own into the local file.
+
+`madctl flags` lists all of them with value and source. Groups: `core`,
+`guard`, `omnispindle`, `mongo`, `mqtt`, `telemetry`, `session`,
+`experimental`. Two are not plain on/off switches:
+
+- `git_context_injection` defaults to off.
+- `session_title` is `once` (default), `off` or `always`. It decides when the
+  hooks set the visible session title (full UUID, `· slug` once named):
 
 | Value | Behavior |
 |---|---|
@@ -156,17 +155,16 @@ MQTT and Mongo get the UUID `session_title` regardless.
 
 ### Remote control
 
-At session start, `session_start.py` reads the retained MQTT topic
-`status/{DeNa}/claude/hooks_config` and merges it over the file. Precedence:
+`status/{DeNa}/claude/hooks_config` holds a retained JSON object of switches for
+one machine. `madctl flags set <key> <value> --device <DeNa>` edits it;
+`madctl flags unset <key> --device <DeNa>` removes a key. At session start,
+`session_start.py` caches the retained message as the remote layer. It never
+merges it into `hooks_config.json`, so clearing the message clears its effect,
+and `madctl` can say which layer a value came from. An unreachable broker keeps
+the last cache; a reachable one with nothing retained empties it.
 
-```
-built-in defaults  <  hooks_config.json  <  retained MQTT payload
-```
-
-So you can flip a flag across every machine subscribed to your broker by
-publishing a retained partial payload — and note the consequence: a retained
-payload that names a flag **overrides your local installer choice** until you
-clear or update it.
+A remote value beats the local one (except for guards); `madctl flags` warns
+when that happens.
 
 ## Graceful degradation
 

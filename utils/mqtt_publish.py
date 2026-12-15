@@ -21,7 +21,7 @@ import struct
 import time
 import uuid
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Optional, Tuple
 
 TIMEOUT_SECONDS = 0.5
 DOWN_BACKOFF_SECONDS = 60
@@ -157,25 +157,35 @@ def publish(topic: str, payload: Any = b"", retain: bool = False, timeout: float
 
 def get(topic: str, timeout: float = TIMEOUT_SECONDS) -> Optional[str]:
     """Return the retained message on `topic` (as text), or None."""
+    return get_retained(topic, timeout)[1]
+
+
+def get_retained(topic: str, timeout: float = TIMEOUT_SECONDS) -> Tuple[bool, Optional[str]]:
+    """(reachable, retained text or None). Reachable means the broker acked the
+    subscription, so (True, None) is a real "nothing retained", which a cache
+    may act on; (False, None) means the broker couldn't be asked."""
     if _broker_marked_down():
-        return None
+        return False, None
     try:
         sock = _connect(timeout)
     except OSError:
         _mark_down()
-        return None
+        return False, None
+    subscribed = False
     try:
         # SUBSCRIBE, packet id 1, requested QoS 0
         sock.sendall(_packet(0x82, struct.pack("!H", 1) + _utf8(topic) + b"\x00"))
         deadline = time.time() + timeout
         while time.time() < deadline:
             header, body = _read_packet(sock)
-            if header >> 4 == 3:  # PUBLISH (QoS 0: topic, then payload)
+            if header >> 4 == 9:  # SUBACK
+                subscribed = True
+            elif header >> 4 == 3:  # PUBLISH (QoS 0: topic, then payload)
                 topic_len = struct.unpack("!H", body[:2])[0]
-                return body[2 + topic_len:].decode("utf-8", errors="replace")
-        return None
+                return True, body[2 + topic_len:].decode("utf-8", errors="replace")
+        return subscribed, None
     except OSError:
-        return None
+        return subscribed, None
     finally:
         try:
             sock.sendall(b"\xe0\x00")

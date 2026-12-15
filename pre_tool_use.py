@@ -27,12 +27,7 @@ DEVICE_NAME = os.getenv("DeNa", "macbook")
 ACTIVITY_PRE_TOOL_TOPIC = f"status/{DEVICE_NAME}/activity/pre_tool"
 
 # ── feature flags ──────────────────────────────────────────────────────────
-_HOOKS_CFG = Path.home() / '.claude' / 'hooks_config.json'
-def _cfg(key: str, default: bool = True) -> bool:
-    try:
-        return json.loads(_HOOKS_CFG.read_text()).get(key, default) if _HOOKS_CFG.exists() else default
-    except Exception:
-        return default
+from utils.flags import cfg as _cfg  # defaults: flags.json
 # ───────────────────────────────────────────────────────────────────────────
 
 def _fast_exit(code: int = 0):

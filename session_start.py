@@ -25,7 +25,7 @@ try:
 except Exception:  # utils.mqtt_publish is stdlib-only; this guard is belt and braces
     def post(*a, **k): pass  # no broker available
 try:
-    from utils.mqtt_publish import get as _mqtt_get
+    from utils.mqtt_publish import get_retained as _mqtt_get_retained
     _MQTT_GET_AVAILABLE = True
 except Exception:  # utils.mqtt_publish is stdlib-only; this guard is belt and braces
     _MQTT_GET_AVAILABLE = False
@@ -51,54 +51,32 @@ SESSION_CONTEXT_TOPIC = f"status/{DEVICE_NAME}/claude/session/context"
 GIT_CONTEXT_TOPIC = f"status/{DEVICE_NAME}/claude/git/context"
 SESSION_START_TOPIC = f"status/{DEVICE_NAME}/claude/session_start"
 
-# ── feature flags ──────────────────────────────────────────────────────────
-_HOOKS_CFG = Path.home() / '.claude' / 'hooks_config.json'
-_HOOKS_CFG_TOPIC = f"status/{DEVICE_NAME}/claude/hooks_config"
-_HOOKS_CFG_DEFAULTS = {
-    "activity_heartbeat": True, "context_injection": True,
-    "task_sync": True, "mongo_logging": True, "autocommit": True,
-    "notification_mqtt": True, "session_mqtt": True, "subagent_mqtt": True,
-    "compact_mqtt": True, "permission_mqtt": True,
-    "teammate_idle_mqtt": True, "stop_mqtt": True, "task_mqtt": True,
-    "auto_pull_main": True, "usage_stats": True, "tts_notify": True,
-    # Git-aware work context (work_context.py). Off until compared in
-    # madnessDesktop's preload sampler.
-    "git_context_injection": False,
-}
+# ── feature flags: defaults in flags.json, layers in utils/flags.py ─────────
+from utils.flags import cfg as _cfg, write_remote_cache
 
-def _cfg(key: str, default: bool = True) -> bool:
-    try:
-        return json.loads(_HOOKS_CFG.read_text()).get(key, default) if _HOOKS_CFG.exists() else default
-    except Exception:
-        return default
+_HOOKS_CFG_TOPIC = f"status/{DEVICE_NAME}/claude/hooks_config"
+
 
 def refresh_hooks_config():
-    """Pull retained MQTT config → write ~/.claude/hooks_config.json.
-    Session start is the natural refresh point; all hook reads then hit the file.
+    """Cache the retained MQTT config as the remote layer (hooks_config.remote.json).
 
-    Precedence: defaults < on-disk file (installer / hand edits) < retained MQTT.
-    Skipping the on-disk layer would reset installer-written `false` flags to
-    `true` on the next session.
+    Session start is the refresh point; every hook then reads the cache. The
+    local file (hooks_config.json) is never touched: merging remote values into
+    it lost where they came from, kept them after the retained message was
+    cleared, and froze code defaults onto disk. An unreachable broker keeps the
+    last cache; a reachable one with nothing retained empties it.
     """
+    if not _MQTT_GET_AVAILABLE:
+        return
     try:
-        current = json.loads(_HOOKS_CFG.read_text()) if _HOOKS_CFG.exists() else {}
-        if not isinstance(current, dict):
-            current = {}
-    except Exception:
-        current = {}
-    try:
-        if _MQTT_GET_AVAILABLE:
-            raw = _mqtt_get(topic=_HOOKS_CFG_TOPIC)
-            if raw:
-                incoming = json.loads(raw) if isinstance(raw, str) else raw
-                merged = {**_HOOKS_CFG_DEFAULTS, **current, **incoming}
-                _HOOKS_CFG.write_text(json.dumps(merged, indent=2))
-                return
+        reachable, raw = _mqtt_get_retained(topic=_HOOKS_CFG_TOPIC)
+        if not reachable:
+            return
+        incoming = json.loads(raw) if raw else {}
+        if isinstance(incoming, dict):
+            write_remote_cache(incoming)
     except Exception:
         pass
-    # No MQTT or parse error — write defaults if file missing
-    if not _HOOKS_CFG.exists():
-        _HOOKS_CFG.write_text(json.dumps(_HOOKS_CFG_DEFAULTS, indent=2))
 # ───────────────────────────────────────────────────────────────────────────
 
 

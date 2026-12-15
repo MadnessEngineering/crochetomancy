@@ -1,0 +1,111 @@
+{
+  "$schema": "https://github.com/MadnessEngineering/madness-sdk/spec/settings.schema.json",
+  "name": "claude-hooks",
+  "description": "Every switch the claude-prime hooks read. Defaults live here; ~/.claude/hooks_config.json is the local layer and ~/.claude/hooks_config.remote.json caches the retained MQTT layer. Change them with `madctl flags`.",
+  "settings": {
+    "autocommit": {
+      "type": "bool", "default": true, "group": "core",
+      "description": "Stop hook commits staged changes with a generated message (stop.py --autocommit)."
+    },
+    "auto_pull_main": {
+      "type": "bool", "default": true, "group": "core",
+      "description": "git pull at session start when the repo is on main or master."
+    },
+    "guard_git_add_all": {
+      "type": "bool", "default": true, "group": "guard", "remote": false,
+      "description": "Block `git add -A` / `git add .`; stage explicit paths."
+    },
+    "guard_piped_verification": {
+      "type": "bool", "default": true, "group": "guard", "remote": false,
+      "description": "Block tsc / npm run check / test runners piped into tail, head or grep, which hides their exit code."
+    },
+    "guard_gcloud_preflight": {
+      "type": "bool", "default": true, "group": "guard", "remote": false,
+      "description": "Block gcloud / bq commands when gcloud can't mint an access token."
+    },
+    "context_injection": {
+      "type": "bool", "default": true, "group": "omnispindle",
+      "description": "Inject the project's active Omnispindle todos into prompts (once each per session)."
+    },
+    "task_sync": {
+      "type": "bool", "default": true, "group": "omnispindle",
+      "description": "Mirror Claude Code tasks into Omnispindle todos."
+    },
+    "mongo_logging": {
+      "type": "bool", "default": true, "group": "mongo",
+      "description": "All MongoDB writes (event logs, prompts, sessions)."
+    },
+    "usage_stats": {
+      "type": "bool", "default": true, "group": "mongo",
+      "description": "Attach token and usage summaries to Mongo docs and MQTT payloads."
+    },
+    "activity_heartbeat": {
+      "type": "bool", "default": true, "group": "mqtt",
+      "description": "Publish a heartbeat on every tool call."
+    },
+    "session_mqtt": {
+      "type": "bool", "default": true, "group": "mqtt",
+      "description": "Publish session start/end and the retained session and git context."
+    },
+    "notification_mqtt": {
+      "type": "bool", "default": true, "group": "mqtt",
+      "description": "Publish notifications and tool failures."
+    },
+    "subagent_mqtt": {
+      "type": "bool", "default": true, "group": "mqtt",
+      "description": "Publish subagent start/stop spans."
+    },
+    "compact_mqtt": {
+      "type": "bool", "default": true, "group": "mqtt",
+      "description": "Publish before and after compaction."
+    },
+    "permission_mqtt": {
+      "type": "bool", "default": true, "group": "mqtt",
+      "description": "Publish permission requests and denials."
+    },
+    "teammate_idle_mqtt": {
+      "type": "bool", "default": true, "group": "mqtt",
+      "description": "Publish idle-agent events."
+    },
+    "stop_mqtt": {
+      "type": "bool", "default": true, "group": "mqtt",
+      "description": "Publish the Stop hook event."
+    },
+    "task_mqtt": {
+      "type": "bool", "default": true, "group": "mqtt",
+      "description": "Publish task created/completed events."
+    },
+    "tts_notify": {
+      "type": "bool", "default": true, "group": "telemetry",
+      "description": "Speak subagent-completion announcements."
+    },
+    "session_title": {
+      "type": "enum", "choices": ["off", "once", "always"], "default": "once", "group": "session",
+      "description": "When the hooks set the visible session title (full UUID): once = only an untitled session, never replacing a rename or Claude's ai-title; off = never; always = every SessionStart (clobbers renames on resume)."
+    },
+    "session_color": {
+      "type": "bool", "default": true, "group": "session",
+      "description": "Color each session's prompt bar by project, the way /color does. A user /color wins."
+    },
+    "fork_warp_window": {
+      "type": "bool", "default": true, "group": "session",
+      "description": "Open a terminal tab attached to a forked or backgrounded session (macOS)."
+    },
+    "fork_shellomancy": {
+      "type": "bool", "default": true, "group": "session",
+      "description": "Open that tab in Shellomancy when it's running, before falling back to a Warp window."
+    },
+    "fork_window_on_fork": {
+      "type": "bool", "default": true, "group": "session",
+      "description": "Open the tab for /fork."
+    },
+    "fork_window_on_background": {
+      "type": "bool", "default": true, "group": "session",
+      "description": "Open the tab for a session moved to the background."
+    },
+    "git_context_injection": {
+      "type": "bool", "default": false, "group": "experimental",
+      "description": "Inject git-aware work context at session start (work_context.py). Off until compared in madnessDesktop's preload sampler."
+    }
+  }
+}

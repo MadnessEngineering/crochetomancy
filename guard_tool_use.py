@@ -43,15 +43,11 @@ import re
 import shlex
 import subprocess
 import sys
-from pathlib import Path
 
-_HOOKS_CFG = Path.home() / ".claude" / "hooks_config.json"
-
-
-def _cfg(key: str, default: bool = True) -> bool:
-    try:
-        return json.loads(_HOOKS_CFG.read_text()).get(key, default) if _HOOKS_CFG.exists() else default
-    except Exception:
+try:
+    from utils.flags import cfg as _cfg  # defaults: flags.json; guards ignore the remote layer
+except Exception:  # a broken reader must not break the guard: every rule stays on
+    def _cfg(key: str, default: bool = True) -> bool:
         return default
 
 

@@ -39,12 +39,7 @@ SESSION_STOP_TOPIC = f"status/{DEVICE_NAME}/claude/session_stop"
 
 
 # ── feature flags ──────────────────────────────────────────────────────────
-_HOOKS_CFG = Path.home() / '.claude' / 'hooks_config.json'
-def _cfg(key: str, default: bool = True) -> bool:
-    try:
-        return json.loads(_HOOKS_CFG.read_text()).get(key, default) if _HOOKS_CFG.exists() else default
-    except Exception:
-        return default
+from utils.flags import cfg as _cfg  # defaults: flags.json
 # ───────────────────────────────────────────────────────────────────────────
 
 def get_mongo_client():
