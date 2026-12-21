@@ -5,107 +5,159 @@
   "settings": {
     "autocommit": {
       "type": "bool", "default": true, "group": "core",
-      "description": "Stop hook commits staged changes with a generated message (stop.py --autocommit)."
+      "description": "Stop hook commits staged changes with a generated message (stop.py --autocommit).",
+      "doc": "Runs on every `Stop` event, so at the end of each turn, not only at session end. It acts only when `stop.py` is wired with `--autocommit` or `--commit-template` and the working directory is inside a git repository. It commits what is already staged (`git diff --cached`), never stages anything itself, and asks `ollama run gpt-oss:20b` for the message with a 60-second timeout. If Ollama is missing, fails or times out, nothing is committed. `--commit-template` writes the message to `.git/claude_commit_template.txt` and sets `commit.template` instead of committing.\n\nTurn it off if you review commits yourself, or if the Ollama call is slowing every turn that ends with something staged.",
+      "read_by": ["stop.py"]
     },
     "auto_pull_main": {
       "type": "bool", "default": true, "group": "core",
-      "description": "git pull at session start when the repo is on main or master."
+      "description": "git pull at session start when the repo is on main or master.",
+      "doc": "Runs at `SessionStart` for every source (startup, resume, clear, compact, fork), before any other work in that hook. On `main` or `master` it runs `git pull --ff-only` with a 15-second timeout; a diverged branch, a missing remote or a timeout is ignored and the session starts anyway. Other branches are never pulled. Session start waits for the pull, so a slow remote delays every start in a repo on `main`.",
+      "read_by": ["session_start.py"]
     },
     "guard_git_add_all": {
       "type": "bool", "default": true, "group": "guard", "remote": false,
-      "description": "Block `git add -A` / `git add .`; stage explicit paths."
+      "description": "Block `git add -A` / `git add .`; stage explicit paths.",
+      "doc": "`guard_tool_use.py` runs on `PreToolUse` for `Bash` and exits 2 with a `[guard:git-add-all]` message on stderr, which the agent reads. It blocks `git add` with `-A`, `--all`, a flag cluster containing `A`, `.`, `./` or `:/`, found by command word, including inside `bash -c`, `eval` and `$(...)`, but not in heredoc bodies or `-m` messages. `git add -u`, `--dry-run`/`-n`, and an add after `git init` or `git clone` in the same command are allowed. Because it is `remote: false`, only the local `hooks_config.json` can turn it off. If `utils/flags.py` can't be imported, it stays on.",
+      "read_by": ["guard_tool_use.py"]
     },
     "guard_piped_verification": {
       "type": "bool", "default": true, "group": "guard", "remote": false,
-      "description": "Block tsc / npm run check / test runners piped into tail, head or grep, which hides their exit code."
+      "description": "Block tsc / npm run check / test runners piped into any later command (tail, grep, tee...), which hides their exit code.",
+      "doc": "Blocks (exit 2, `[guard:piped-verification]`) any pipeline in which a check runs in a stage that is not the last, whatever command follows it, not only `tail`, `head` or `grep`. The checks it recognizes are `tsc`, `vue-tsc`, `vitest`, `jest`, `pytest`, `react-scripts test`, `npm`/`pnpm`/`yarn`/`bun` `test`, the package-manager `check`, `test`, `lint` and `typecheck` scripts, `node --test`, `cargo test|check` and `go test|vet`, including through wrappers such as `npx`, `uv run` and `timeout`. A command that mentions `pipefail` or `pipestatus` anywhere is allowed, and so are info flags (`--version`, `--help`, `--listTests`, ...) and redirecting to a file. Because it is `remote: false`, only the local layer can turn it off.",
+      "read_by": ["guard_tool_use.py"]
     },
     "guard_gcloud_preflight": {
       "type": "bool", "default": true, "group": "guard", "remote": false,
-      "description": "Block gcloud / bq commands when gcloud can't mint an access token."
+      "description": "Block gcloud / bq commands when gcloud can't mint an access token.",
+      "doc": "When the command text (after heredoc bodies and `-m` messages are stripped) contains `gcloud` or `bq` followed by an argument other than `auth`, the guard runs `gcloud auth print-access-token` and blocks with exit 2 if it fails. The match is a plain regex, not command-word parsing, so a quoted mention can trigger the check. Each matching call can wait up to 10 seconds for that check. It fails open: if `gcloud` is missing or the check times out, the command runs. Because it is `remote: false`, only the local layer can turn it off.",
+      "read_by": ["guard_tool_use.py"]
     },
     "context_injection": {
       "type": "bool", "default": true, "group": "omnispindle",
-      "description": "Inject the project's active Omnispindle todos into prompts (once each per session)."
+      "description": "Inject the project's active Omnispindle todos into prompts (once each per session).",
+      "doc": "Runs on `UserPromptSubmit` only when the hook is wired with `--inject-context`. It reads up to 8 todos with status `pending`, `in_progress`, `blocked` or `initial` from the `todos` collection of the user's Omnispindle database at `MONGODB_URI`, and returns them as `additionalContext`. The database is `OMNISPINDLE_DB_NAME`, or `user_<MCP_USER_EMAIL>` sanitized; with neither set it injects nothing. The project is the nearest enclosing git repo's name, with a fixed set of known lab project names taking precedence. After the first prompt, only new, changed or no-longer-active todos are sent. The memory is kept in `~/.cache/claude-hooks/injected/<session>.json` and cleared at `SessionStart` after `/clear` or compaction.\n\nIt does not govern the todo preload that `session_start.py` does when the session id is itself a todo UUID; that preload always runs.",
+      "read_by": ["user_prompt_submit.py"]
     },
     "task_sync": {
       "type": "bool", "default": true, "group": "omnispindle",
-      "description": "Mirror Claude Code tasks into Omnispindle todos."
+      "description": "Mirror Claude Code tasks into Omnispindle todos.",
+      "doc": "On `TaskCreated`, inserts a todo (status `in_progress`, priority `Medium`, `target_agent: AI`, with the Claude task and session ids under `metadata`) into the `todos` collection. On `TaskCompleted`, it sets the matching todo (by `metadata.claude_task_id`) to `review`, not to completed. It writes to `MONGODB_URI` and the database `MONGODB_DB` (default `swarmonomicon`), not the per-user `user_<email>` database that `context_injection` reads. Mirrored tasks therefore don't show up in injected todos unless `MONGODB_DB` points at that database. The project is taken from the first known lab project name found in the cwd path, else the cwd basename.",
+      "read_by": ["task_events.py"]
     },
     "mongo_logging": {
       "type": "bool", "default": true, "group": "mongo",
-      "description": "All MongoDB writes (event logs, prompts, sessions)."
+      "description": "All MongoDB writes (event logs, prompts, sessions).",
+      "doc": "Each hook inserts its event, with the full hook input under `full_data`, into the database `claudehooks_<cwd basename>` at `CLAUDE_MONGO_URI` (default `mongodb://localhost:27017/`). The collections are `session_start`, `user_prompt` (the full prompt text), `tool_use`, `tool_failures`, `notification`, `subagent_start`, `subagent_stop`, `pre_compact`, `post_compact`, `session_stop`, `session_end`, `task_created`, `task_completed`, `permission_request`, `permission_denied` and `teammate_idle`. `pre_tool_use.py` inserts a `tool_use` document, and `post_tool_use.py` completes it through `.claude_temp/last_tool_use_id.txt` in the project directory. That file is not written when this is off.\n\nIt doesn't cover Omnispindle traffic: `context_injection`, `task_sync` and the `SessionStart` todo lookup use `MONGODB_URI` on their own. Per the README, a reachable mongod makes the writes nearly free, while an unreachable one costs 500 ms per tool call. That cost, and keeping prompts and tool I/O out of a database, are the reasons to turn it off.",
+      "read_by": ["notification.py", "permission_events.py", "post_compact.py", "post_tool_use.py", "pre_compact.py", "pre_tool_use.py", "session_end.py", "session_start.py", "stop.py", "subagent_start.py", "subagent_stop.py", "task_events.py", "teammate_idle.py", "user_prompt_submit.py"]
     },
     "usage_stats": {
       "type": "bool", "default": true, "group": "mongo",
-      "description": "Attach token and usage summaries to Mongo docs and MQTT payloads."
+      "description": "Add the five-hour window's used % and reset time to the session_end and post_compact MQTT payloads (reads the macOS keychain).",
+      "doc": "Adds `usage: {used, reset}` (the five-hour window's utilization percent and local reset time) to two MQTT payloads: `claude/session_end` and `claude/post_compact`. It attaches nothing to Mongo documents and reports no token counts. It reads the OAuth token from the macOS keychain item `Claude Code-credentials` and calls `https://api.anthropic.com/api/oauth/usage` with a 4-second timeout. The result is cached in `/tmp/claude-usage-cache.json`, a 429 sets a 5 to 15 minute backoff, and a cached copy is used when the call fails. It has no effect unless `session_mqtt` or `compact_mqtt` is on.",
+      "read_by": ["post_compact.py", "session_end.py"]
     },
     "activity_heartbeat": {
       "type": "bool", "default": true, "group": "mqtt",
-      "description": "Publish a heartbeat on every tool call."
+      "description": "Publish a heartbeat on every tool call.",
+      "doc": "`pre_tool_use.py` publishes to `status/<DeNa>/activity/pre_tool` and `post_tool_use.py` to `status/<DeNa>/activity/post_tool`, both non-retained, on every tool call. Note the `activity/` prefix rather than `claude/`. The pre payload carries a `target`: the file path for `Read`/`Write`/`Edit`/`MultiEdit`, the first 80 characters of a `Bash` command, or the `Glob`/`Grep` pattern. Both payloads carry `agent_id`, `agent_type` and `tool_use_id`, so pre and post can be paired per subagent. Turn it off to keep command text off the broker. If the broker is down, it costs one 0.5-second timeout per minute.",
+      "read_by": ["post_tool_use.py", "pre_tool_use.py"]
     },
     "session_mqtt": {
       "type": "bool", "default": true, "group": "mqtt",
-      "description": "Publish session start/end and the retained session and git context."
+      "description": "Publish session start/end and the retained session and git context (the per-turn session_stop is stop_mqtt).",
+      "doc": "At `SessionStart` it publishes a retained `claude/session_start` (session id, source, UUID title, cwd), plus retained `claude/session/context` and `claude/git/context` (branch, uncommitted file count, and the active todo id, branch and commit-prefix hints when the session id is a todo). At `SessionEnd` it publishes `claude/session_end`, with usage if `usage_stats` is on, and overwrites both retained context topics with `state: ended`. With `CLAUDE_HOOKS_MQTT_CONTENT=1` it also publishes the first 400 characters of each prompt to `claude/user_prompt`.\n\nThe per-turn `claude/session_stop` belongs to `stop_mqtt`. The local `.git/claude-session-context.json` fallback and the read of the retained `claude/hooks_config` remote layer happen whatever this switch says. All topics are under `status/<DeNa>/`.",
+      "read_by": ["session_end.py", "session_start.py", "user_prompt_submit.py"]
     },
     "notification_mqtt": {
       "type": "bool", "default": true, "group": "mqtt",
-      "description": "Publish notifications and tool failures."
+      "description": "Publish notifications and tool failures.",
+      "doc": "`Notification` publishes the entire hook input as JSON (message, notification type, cwd, transcript path) to `status/<DeNa>/claude/notification`. `PostToolUseFailure` publishes `{session_id, tool_name, error, cwd, timestamp}` to `status/<DeNa>/claude/tool_failure`, with `error` truncated to 500 characters. Both are non-retained. The `--notify` argument `notification.py` is wired with currently does nothing, because its announcement is stubbed out.",
+      "read_by": ["notification.py", "post_tool_use_failure.py"]
     },
     "subagent_mqtt": {
       "type": "bool", "default": true, "group": "mqtt",
-      "description": "Publish subagent start/stop spans."
+      "description": "Publish subagent start/stop spans.",
+      "doc": "Publishes non-retained `status/<DeNa>/claude/subagent_start` and `status/<DeNa>/claude/subagent_stop` with `agent_id`, `agent_type`, session id and cwd, so a viewer such as MadQTT can open and close a span for each subagent. The stop payload also carries `stop_hook_active`. The text-to-speech announcement on `SubagentStop` is controlled separately by `tts_notify`.",
+      "read_by": ["subagent_start.py", "subagent_stop.py"]
     },
     "compact_mqtt": {
       "type": "bool", "default": true, "group": "mqtt",
-      "description": "Publish before and after compaction."
+      "description": "Publish before and after compaction.",
+      "doc": "`PreCompact` publishes `{session_id, trigger, cwd, timestamp}` to `status/<DeNa>/claude/pre_compact`, where `trigger` is `manual` or `auto`. `PostCompact` publishes the same fields to `status/<DeNa>/claude/post_compact`, plus `usage` when `usage_stats` is on. Neither is retained. Turning this off also disables the post-compaction usage report.",
+      "read_by": ["post_compact.py", "pre_compact.py"]
     },
     "permission_mqtt": {
       "type": "bool", "default": true, "group": "mqtt",
-      "description": "Publish permission requests and denials."
+      "description": "Publish permission requests and denials.",
+      "doc": "Publishes non-retained `status/<DeNa>/claude/permission/request` on `PermissionRequest` and `status/<DeNa>/claude/permission/denied` on `PermissionDenied`, with tool name, cwd, and `reason` (filled only for denials). Only the tool name is sent, not the tool input.",
+      "read_by": ["permission_events.py"]
     },
     "teammate_idle_mqtt": {
       "type": "bool", "default": true, "group": "mqtt",
-      "description": "Publish idle-agent events."
+      "description": "Publish idle-agent events.",
+      "doc": "On `TeammateIdle`, publishes a non-retained message to `status/<DeNa>/claude/swarm/idle` with session id, project, cwd and a `reply_topic` of `status/<DeNa>/claude/swarm/chat_in/<session_id>`. Nothing in these hooks subscribes to that reply topic; replies have to be wired up elsewhere, for example in n8n.",
+      "read_by": ["teammate_idle.py"]
     },
     "stop_mqtt": {
       "type": "bool", "default": true, "group": "mqtt",
-      "description": "Publish the Stop hook event."
+      "description": "Publish the Stop hook event.",
+      "doc": "Publishes non-retained `status/<DeNa>/claude/session_stop` on every `Stop`, meaning at each turn end, with `{session_id, cwd, timestamp}`. Downstream session views (the Sentinel Agents grid, MadQTT) use it to mark a session ended, so with this off they may keep it listed as active. With `--notify`, a `message` from `utils/llm` (OpenAI, then Anthropic, then Ollama, 10 seconds each, else a canned line) is added. With `CLAUDE_HOOKS_MQTT_CONTENT=1`, the first 400 characters of the last assistant reply are added as `response`.",
+      "read_by": ["stop.py"]
     },
     "task_mqtt": {
       "type": "bool", "default": true, "group": "mqtt",
-      "description": "Publish task created/completed events."
+      "description": "Publish task created/completed events.",
+      "doc": "Publishes non-retained `status/<DeNa>/claude/task/created` or `status/<DeNa>/claude/task/completed` with task id, title, description (first 300 characters), session id and cwd. Subscribe to `status/<DeNa>/claude/task/#` for both. The Omnispindle mirror is controlled separately by `task_sync`.",
+      "read_by": ["task_events.py"]
     },
     "tts_notify": {
       "type": "bool", "default": true, "group": "telemetry",
-      "description": "Speak subagent-completion announcements."
+      "description": "Speak subagent-completion announcements.",
+      "doc": "Only read by `subagent_stop.py`, and only when it is wired with `--notify`. It runs `uv run` on a TTS script with the fixed text \"Subagent Complete\": `elevenlabs_tts.py` if `ELEVENLABS_API_KEY` is set, else `openai_tts.py` if `OPENAI_API_KEY` is set, else local `pyttsx3_tts.py`. The hook waits for it, for up to 10 seconds. The TTS calls in `stop.py`, `notification.py` and `session_start.py` are commented out, so this switch is the only audio there is.",
+      "read_by": ["subagent_stop.py"]
     },
     "session_title": {
       "type": "enum", "choices": ["off", "once", "always"], "default": "once", "group": "session",
-      "description": "When the hooks set the visible session title (full UUID): once = only an untitled session, never replacing a rename or Claude's ai-title; off = never; always = every SessionStart (clobbers renames on resume)."
+      "description": "When the hooks set the visible session title (full UUID): once = only an untitled session, never replacing a rename or Claude's ai-title; off = never; always = every SessionStart (clobbers renames on resume).",
+      "doc": "The title is the full session UUID, with ` · <agent name>` appended once `user_prompt_submit.py --name-agent` has stored one. `session_start.py` emits it as `sessionTitle` on `SessionStart`. `user_prompt_submit.py` emits it only when wired with `--name-agent` and a name exists. `once` checks the transcript for the latest `custom-title` and `ai-title` entries and sets the title only if neither exists, or to upgrade the hooks' own bare-UUID title to the named form. `off` and `false` never set it; `always` and `true` set it every time. Other values fall back to `once`.\n\nOnly the visible title is gated: the `claude/session_start` MQTT payload and the `session_start` Mongo document always carry the UUID title.",
+      "read_by": ["session_start.py", "user_prompt_submit.py", "utils/session_title.py"]
     },
     "session_color": {
       "type": "bool", "default": true, "group": "session",
-      "description": "Color each session's prompt bar by project, the way /color does. A user /color wins."
+      "description": "Color each session's prompt bar by project, the way /color does. A user /color wins.",
+      "doc": "Applied at `SessionStart`, on every `UserPromptSubmit`, and at `Stop`, because the transcript and the job state may not exist yet at start. The color comes from `session_colors.json` in the Claude config dir if it maps the project (the git toplevel's name), then from a built-in project map, then from a stable hash over eight colors. Background sessions get it live through `jobs/<id8>/state.json`. Foreground sessions get an `agent-color` transcript entry that Claude Code only applies on `/resume`. It relies on undocumented Claude Code internals, so it can break on an update. Fork tabs opened by `fork_warp_window` use the same project color whether or not this is on.",
+      "read_by": ["session_start.py", "stop.py", "user_prompt_submit.py"]
     },
     "fork_warp_window": {
       "type": "bool", "default": true, "group": "session",
-      "description": "Open a terminal tab attached to a forked or backgrounded session (macOS)."
+      "description": "Open a terminal tab attached to a forked or backgrounded session (macOS).",
+      "doc": "This is the master switch for fork tabs, Shellomancy included; when it is off, the other `fork_*` switches have no effect. It acts on `SessionStart` with source `fork` on macOS, and only when `<config dir>/jobs/<id8>/` exists, meaning a background job. The tab runs `claude attach <id8>`, prefixed with `CLAUDE_CONFIG_DIR` when it is set, and is titled and colored by project. The Warp path writes `~/.warp/launch_configurations/claude-fork-<id8>.yaml`, deletes such files older than 24 hours, and opens `warp://launch/...` after a detached 3-second delay. If Warp isn't installed and Shellomancy didn't take it, nothing opens.",
+      "read_by": ["session_start.py"]
     },
     "fork_shellomancy": {
       "type": "bool", "default": true, "group": "session",
-      "description": "Open that tab in Shellomancy when it's running, before falling back to a Warp window."
+      "description": "Open that tab in Shellomancy when it's running, before falling back to a Warp window.",
+      "doc": "It loads `shellomancy_client` from `$SEAT_OF_MADNESS/projects/common/shellomancy/script/shellomancy_client`. If a Shellomancy instance with local control is running, it opens the fork as a new tab there through `open_tab`, which needs no launch file or watcher delay. Warp doesn't have to be installed for this path. If the client is missing, no instance is running, or the call fails, it falls back to the Warp window. Has no effect unless `fork_warp_window` is on.",
+      "read_by": ["session_start.py", "utils/fork_window.py"]
     },
     "fork_window_on_fork": {
       "type": "bool", "default": true, "group": "session",
-      "description": "Open the tab for /fork."
+      "description": "Open the tab for /fork.",
+      "doc": "A job counts as a fork when its `jobs/<id8>/state.json` has `forkParentSessionId`, or when that file is missing or unreadable. Forks get a tab titled `⑂ <project> <id8>`. Has no effect unless `fork_warp_window` is on.",
+      "read_by": ["session_start.py", "utils/fork_window.py"]
     },
     "fork_window_on_background": {
       "type": "bool", "default": true, "group": "session",
-      "description": "Open the tab for a session moved to the background."
+      "description": "Open the tab for a session moved to the background.",
+      "doc": "Moving a session to the background also reaches `SessionStart` as source `fork`. It is told apart from a real fork by the absence of `forkParentSessionId` in `jobs/<id8>/state.json`. Its tab is titled `⇣ <project> <id8>`. Has no effect unless `fork_warp_window` is on.",
+      "read_by": ["session_start.py", "utils/fork_window.py"]
     },
     "git_context_injection": {
       "type": "bool", "default": false, "group": "experimental",
-      "description": "Inject git-aware work context at session start (work_context.py). Off until compared in madnessDesktop's preload sampler."
+      "description": "Inject git-aware work context at session start (work_context.py). Off until compared in madnessDesktop's preload sampler.",
+      "doc": "On `SessionStart` (skipped on `resume`), `work_context.py` takes a repo snapshot, with `madhub snapshot --json` if the installed `madhub` supports it, else plain git. It sends the touched files and recent commit subjects to Omnispindle's `get_context_bundle` over the HTTP MCP server listed in `~/.claude.json` (the madnessDesktop project's `omnispindle` entry, else the global one). It appends a short block to `additionalContext`: branch, ahead/behind, changed files, last commit, and up to 3 matching todos and semantically matched lessons, each with its reason. Each step has a 4-second timeout. If the Omnispindle call fails, the git summary lines are still injected.",
+      "read_by": ["session_start.py"]
     }
   }
 }
