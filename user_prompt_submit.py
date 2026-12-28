@@ -373,11 +373,26 @@ def main():
                              input_data.get('transcript_path'), session_id, title):
                 hook_output["sessionTitle"] = title
 
+        contexts = []
         if args.inject_context and _cfg('context_injection'):
             project = detect_project()
             context = fetch_omnispindle_context(project, session_id)
             if context:
-                hook_output["additionalContext"] = context
+                contexts.append(context)
+
+        # Other sessions live in the same repos. Presence is recorded even
+        # without --inject-context, so this session stays visible to them.
+        if _cfg('session_neighbors'):
+            try:
+                from utils import neighbors
+                block = neighbors.prompt_context(input_data, inject=args.inject_context)
+                if block:
+                    contexts.append(block)
+            except Exception:
+                pass
+
+        if contexts:
+            hook_output["additionalContext"] = "\n\n".join(contexts)
 
         # Only emit when we have something beyond the bare event name
         if len(hook_output) > 1:

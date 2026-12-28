@@ -103,6 +103,14 @@ def main():
             except Exception:
                 pass
 
+        # Presence for the prompt hook's neighbors block (utils/neighbors.py)
+        if _cfg('session_neighbors'):
+            try:
+                from utils import neighbors
+                neighbors.record_tool(input_data)
+            except Exception:
+                pass
+
         # Store data in MongoDB
         if not _cfg('mongo_logging'):
             _fast_exit()

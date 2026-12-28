@@ -240,7 +240,8 @@
       ],
       "flags": [
         "mongo_logging",
-        "usage_stats"
+        "usage_stats",
+        "session_neighbors"
       ],
       "events": {}
     },
