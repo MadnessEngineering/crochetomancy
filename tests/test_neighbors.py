@@ -133,6 +133,42 @@ try:
     assert len(doc["files"]) == nb.KEEP_FILES
     print(f"ok  edits capped at {nb.KEEP_FILES} per session")
 
+    # ── tunable switches (madctl flags), at minute 30+ ──────────────────────
+    # Last seen so far: A 12, B 13, lab 14, C 16 (other repo).
+    real_cfg, overrides = nb._cfg, {}
+    nb._cfg = lambda key, default=True: overrides.get(key, default)
+    coll = client[TEST_DB][nb.COLLECTION]
+    try:
+        overrides.update(neighbors_window_minutes=10)
+        assert prompt("eeee5555-e", inv, "look around", 30) is None     # all 16+ min ago
+        overrides.update(neighbors_window_minutes=20, neighbors_max=1)
+        block = prompt("eeee5555-e", inv, "look again", 31)
+        assert block.splitlines()[0].endswith("in the last 20 min]"), block
+        assert len(block.splitlines()) == 3 and "• 1ab1ab00" in block, block   # newest only
+        print("ok  neighbors_window_minutes and neighbors_max shape the block")
+
+        overrides.update(neighbors_prompt_chars=0, neighbors_max=10, neighbors_window_minutes=30)
+        prompt("ffff6666-f", inv, "very secret plans", 32)
+        doc = coll.find_one({"_id": "ffff6666-f"})
+        assert "prompt" not in doc and doc["prompt_at"], doc
+        overrides.update(neighbors_prompt_chars=12)
+        block = prompt("9999aaaa-g", inv, "a b c d e f g h i j k l m n", 33)
+        assert len(coll.find_one({"_id": "9999aaaa-g"})["prompt"]) <= 12
+        ffff = [line for line in block.splitlines() if "ffff6666" in line][0]
+        assert "asked" not in ffff, ffff
+        assert "asked “fix the chi…”" in block, block                  # stored 100, shown 12
+        overrides.update(neighbors_prompt_chars=0)
+        prompt("aaaa1111-a", inv, "new work", 34)                       # drops A's stored head
+        assert "prompt" not in coll.find_one({"_id": "aaaa1111-a"})
+        print("ok  neighbors_prompt_chars: 0 stores no prompt text and drops what was stored; lower trims")
+
+        for raw, want in ((True, 30), ("x", 30), (None, 30), (-5, 1), (99999, 1440), (45, 45)):
+            overrides["neighbors_window_minutes"] = raw
+            assert nb.settings()["window"] == want, (raw, nb.settings())
+        print("ok  bad switch values fall back to the default; out-of-range ones are clamped")
+    finally:
+        nb._cfg = real_cfg
+
     # ── unreachable mongod: one timeout, then skipped for the backoff ────────
     import time
     os.environ["CLAUDE_MONGO_URI"] = "mongodb://127.0.0.1:1/"   # nothing listens on port 1
@@ -174,6 +210,20 @@ try:
     ctx = json.loads(out)["hookSpecificOutput"]["additionalContext"]
     assert "• e2e-one · just now · in scratchrepo · asked “write the parser” · edited parser.py" in ctx, ctx
     print("ok  hook scripts: session two's prompt is told session one is writing parser.py")
+
+    # The viewer shows the same thing and changes nothing.
+    memory_dir = fake_home / ".cache" / "claude-hooks" / "injected"
+    before = {p.name: p.read_bytes() for p in memory_dir.glob("*.json")}
+    docs_before = list(client[TEST_DB][nb.COLLECTION].find({"_id": {"$regex": "^e2e-"}}))
+    out = hook("show_neighbors.py", {}, "e2e-")
+    assert "neighbors_window_minutes   30     default" in out, out
+    two = out.split("\ne2e-two ")[1]
+    assert "already shown these sessions" in two.splitlines()[1], out
+    full = hook("show_neighbors.py", {}, "e2e-two", "--full")
+    assert "• e2e-one · " in full and "edited parser.py" in full, full
+    assert {p.name: p.read_bytes() for p in memory_dir.glob("*.json")} == before
+    assert list(client[TEST_DB][nb.COLLECTION].find({"_id": {"$regex": "^e2e-"}})) == docs_before
+    print("ok  show_neighbors.py: next block per session, --full, and it writes nothing")
 
     # mongo_logging off (madnessDesktop's seed) means no presence at all.
     (fake_home / ".claude").mkdir(exist_ok=True)

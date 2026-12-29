@@ -124,6 +124,30 @@ Edit/Write calls on this machine: edits made through Bash (`sed -i`,
 `printf >`) aren't seen. The data is `claude_presence.sessions`, described in
 `MONGODB_README.md`.
 
+Tune it with `madctl flags`, like any switch (`--device <DeNa>` sets it on
+another machine):
+
+| Switch | Default | Range | Sets |
+|---|---|---|---|
+| `session_neighbors` | on | | the whole feature (needs `mongo_logging` on too) |
+| `neighbors_window_minutes` | 30 | 1–1440 | how long after its last call a session still counts as live |
+| `neighbors_max` | 3 | 1–10 | sessions listed per block |
+| `neighbors_prompt_chars` | 100 | 0–300 | prompt characters stored and shared; `0` stores none |
+
+```sh
+madctl flags set neighbors_prompt_chars 0     # share edits, never prompt text
+madctl flags unset neighbors_prompt_chars     # back to the default
+```
+
+To see what each live session will be told on its next prompt, without
+changing anything:
+
+```sh
+uv run --script ~/.claude/hooks/show_neighbors.py          # every live session
+uv run --script ~/.claude/hooks/show_neighbors.py --full   # whole blocks, as on a first prompt
+uv run --script ~/.claude/hooks/show_neighbors.py f2f6     # one session, by id prefix
+```
+
 ## Environment
 
 | Variable | Default | Used for |

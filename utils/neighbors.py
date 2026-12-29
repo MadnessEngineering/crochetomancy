@@ -40,14 +40,18 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from utils.flags import cfg as _cfg  # stdlib only
+
 DB_NAME = os.getenv("CLAUDE_PRESENCE_DB", "claude_presence")  # tests point this elsewhere
 COLLECTION = "sessions"
-WINDOW_MINUTES = 30          # a session counts as live this long after its last call
-MAX_NEIGHBORS = 3
+# Defaults of the tunable switches (flags.json), and the range each is clamped to.
+WINDOW_MINUTES = 30          # neighbors_window_minutes: live this long after the last call
+MAX_NEIGHBORS = 3            # neighbors_max: sessions listed
+PROMPT_HEAD = 100            # neighbors_prompt_chars: prompt characters stored; 0 = none
+LIMITS = {"window": (1, 24 * 60), "max": (1, 10), "prompt_chars": (0, 300)}
 MAX_FILES = 4                # files listed per neighbor
 KEEP_FILES = 20              # edits kept per session
 TTL_SECONDS = 7 * 24 * 3600
-PROMPT_HEAD = 100
 EDIT_TOOLS = {"Edit": "file_path", "Write": "file_path", "MultiEdit": "file_path",
               "NotebookEdit": "notebook_path"}
 MEMORY_KEY = "@neighbors"    # key in the injected-todos memory (utils/injected_todos.py)
@@ -120,13 +124,34 @@ def repo_root(path) -> str | None:
     return None
 
 
-def prompt_head(prompt) -> str:
+def _clamp(value, default, lo, hi) -> int:
+    """A switch's integer value kept in range; the default for anything that
+    isn't an integer (madctl flags a bad value, the hooks just ignore it)."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        return default
+    return max(lo, min(hi, value))
+
+
+def settings() -> dict:
+    """The tunable switches, as the hooks will use them right now."""
+    return {
+        "window": _clamp(_cfg('neighbors_window_minutes', WINDOW_MINUTES), WINDOW_MINUTES, *LIMITS["window"]),
+        "max": _clamp(_cfg('neighbors_max', MAX_NEIGHBORS), MAX_NEIGHBORS, *LIMITS["max"]),
+        "prompt_chars": _clamp(_cfg('neighbors_prompt_chars', PROMPT_HEAD), PROMPT_HEAD, *LIMITS["prompt_chars"]),
+    }
+
+
+def prompt_head(prompt, limit: int = PROMPT_HEAD) -> str:
+    if limit <= 0:
+        return ""
     text = re.sub(r"\s+", " ", str(prompt or "")).strip()
-    return text if len(text) <= PROMPT_HEAD else text[:PROMPT_HEAD - 1].rstrip() + "…"
+    return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
 
 
-def _touch(client, session_id, cwd, now, extra_set=None, push_file=None):
+def _touch(client, session_id, cwd, now, extra_set=None, push_file=None, unset=None):
     update = {"$set": {"cwd": cwd, "repo": repo_root(cwd), "last_seen": now, **(extra_set or {})}}
+    if unset:
+        update["$unset"] = {key: "" for key in unset}
     if push_file:
         update["$push"] = {"files": {"$each": [push_file], "$slice": -KEEP_FILES}}
     result = _sessions(client).update_one({"_id": session_id}, update, upsert=True)
@@ -163,9 +188,9 @@ def record_tool(input_data: dict, now: datetime | None = None) -> None:
             client.close()
 
 
-def _my_repos(cwd, me_doc, now) -> list:
+def _my_repos(cwd, me_doc, now, window=WINDOW_MINUTES) -> list:
     repos = {repo_root(cwd)}
-    since = now - timedelta(minutes=WINDOW_MINUTES * 4)
+    since = now - timedelta(minutes=window * 4)
     for f in (me_doc or {}).get("files") or []:
         if f.get("at") and f["at"] >= since:
             repos.add(f.get("repo"))
@@ -196,11 +221,12 @@ def _signature(doc, edited) -> str:
     return f"{doc.get('prompt_at')}|{'|'.join(sorted(edited))}"
 
 
-def _line(doc, edited, now) -> str:
+def _line(doc, edited, now, prompt_chars=PROMPT_HEAD) -> str:
     where = Path(doc.get("cwd") or "?").name
     parts = [f"• {str(doc['_id'])[:8]} · {_ago(doc['last_seen'], now)} · in {where}"]
-    if doc.get("prompt"):
-        parts.append(f"asked “{doc['prompt']}”")
+    asked = prompt_head(doc.get("prompt"), prompt_chars)  # a stored head may predate a lower limit
+    if asked:
+        parts.append(f"asked “{asked}”")
     if edited:
         more = f" +{len(edited) - MAX_FILES} more" if len(edited) > MAX_FILES else ""
         parts.append("edited " + ", ".join(edited[:MAX_FILES]) + more)
@@ -209,23 +235,23 @@ def _line(doc, edited, now) -> str:
     return " · ".join(parts)
 
 
-def find_neighbors(client, session_id, cwd, now) -> tuple:
-    """(neighbor docs, my repos): other sessions live in the last
-    WINDOW_MINUTES whose cwd repo or recent edits share a repo with mine."""
+def find_neighbors(client, session_id, cwd, now, window=WINDOW_MINUTES, limit=MAX_NEIGHBORS) -> tuple:
+    """(neighbor docs, my repos): other sessions live in the last `window`
+    minutes whose cwd repo or recent edits share a repo with mine."""
     coll = _sessions(client)
     me = coll.find_one({"_id": session_id}, {"files": 1})
-    repos = _my_repos(cwd, me, now)
+    repos = _my_repos(cwd, me, now, window)
     if not repos:
         return [], repos
     docs = list(coll.find({
         "_id": {"$ne": session_id},
-        "last_seen": {"$gte": now - timedelta(minutes=WINDOW_MINUTES)},
+        "last_seen": {"$gte": now - timedelta(minutes=window)},
         "$or": [{"repo": {"$in": repos}}, {"files.repo": {"$in": repos}}],
-    }).sort("last_seen", -1).limit(MAX_NEIGHBORS))
+    }).sort("last_seen", -1).limit(limit))
     return docs, repos
 
 
-def format_block(docs, repos, now, shown) -> tuple:
+def format_block(docs, repos, now, shown, window=WINDOW_MINUTES, prompt_chars=PROMPT_HEAD) -> tuple:
     """(text or None, updated memory). Lists a neighbor the first time it's
     seen and again when its prompt or its edits in my repos change."""
     lines, remembered = [], dict(shown)
@@ -234,7 +260,7 @@ def format_block(docs, repos, now, shown) -> tuple:
         sig = _signature(doc, edited)
         sid = str(doc["_id"])
         if shown.get(sid) != sig:
-            lines.append(_line(doc, edited, now))
+            lines.append(_line(doc, edited, now, prompt_chars))
         remembered[sid] = sig
     if not lines:
         return None, remembered
@@ -242,7 +268,7 @@ def format_block(docs, repos, now, shown) -> tuple:
     if shown:
         header = f"[Other Claude sessions in {names}: changes since last shown]"
     else:
-        header = f"[Other Claude sessions live in {names} in the last {WINDOW_MINUTES} min]"
+        header = f"[Other Claude sessions live in {names} in the last {window} min]"
     footer = "They share this working tree: check git status / git log before redoing their work."
     return "\n".join([header, *lines, footer]), remembered
 
@@ -261,14 +287,18 @@ def prompt_context(input_data: dict, inject: bool, now: datetime | None = None) 
     client = None
     try:
         client = _client(uri)
-        _touch(client, session_id, cwd, now,
-               extra_set={"prompt": prompt_head(input_data.get("prompt")), "prompt_at": now})
+        s = settings()
+        head = prompt_head(input_data.get("prompt"), s["prompt_chars"])
+        if head:
+            _touch(client, session_id, cwd, now, extra_set={"prompt": head, "prompt_at": now})
+        else:  # neighbors_prompt_chars 0: keep no prompt text, drop any stored before
+            _touch(client, session_id, cwd, now, extra_set={"prompt_at": now}, unset=["prompt"])
         if not inject:
             return None
-        docs, repos = find_neighbors(client, session_id, cwd, now)
+        docs, repos = find_neighbors(client, session_id, cwd, now, s["window"], s["max"])
         from utils.injected_todos import load_shown, save_shown
         shown = load_shown(session_id, MEMORY_KEY)
-        text, remembered = format_block(docs, repos, now, shown)
+        text, remembered = format_block(docs, repos, now, shown, s["window"], s["prompt_chars"])
         if remembered != shown:
             save_shown(session_id, MEMORY_KEY, remembered)
         return text

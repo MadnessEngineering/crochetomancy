@@ -99,7 +99,8 @@ tell a session which other sessions share its repos (switch
 - `_id`: session id
 - `cwd`, `repo`: where the session runs, and that folder's git top-level
 - `last_seen`: last tool call or prompt
-- `prompt`, `prompt_at`: the first 100 characters of the last prompt, and when
+- `prompt`, `prompt_at`: the head of the last prompt (`neighbors_prompt_chars`,
+  default 100 characters; with `0` the field is not stored at all), and when
 - `files`: the last 20 Edit/Write/MultiEdit/NotebookEdit targets, as `{path, repo, at}`
 - A TTL index on `last_seen` deletes a session 7 days after it was last seen.
 - Set `CLAUDE_PRESENCE_DB` to use another database (the tests do).

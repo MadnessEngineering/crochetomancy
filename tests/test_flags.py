@@ -53,9 +53,14 @@ for key, s in registry.items():
         assert s["default"] in s["choices"], key
 assert {k for k, s in registry.items() if s.get("remote") is False} == {
     "guard_git_add_all", "guard_piped_verification", "guard_gcloud_preflight"}
-# Same effective defaults as the old call sites: on, except these two.
+# Same effective defaults as the old call sites: on, except these two, plus
+# the neighbors block's tunables (utils/neighbors.py holds the same defaults).
 off_or_other = {k: s["default"] for k, s in registry.items() if s["default"] is not True}
-assert off_or_other == {"git_context_injection": False, "session_title": "once"}, off_or_other
+assert off_or_other == {"git_context_injection": False, "session_title": "once",
+                        "neighbors_window_minutes": 30, "neighbors_max": 3,
+                        "neighbors_prompt_chars": 100}, off_or_other
+import utils.neighbors as nb  # noqa: E402
+assert (nb.WINDOW_MINUTES, nb.MAX_NEIGHBORS, nb.PROMPT_HEAD) == (30, 3, 100), "defaults drifted"
 print(f"ok  flags.json lists exactly the {len(read_keys)} switches the hooks read; guards are local-only")
 
 # ── cfg() through real files ────────────────────────────────────────────────
