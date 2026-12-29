@@ -37,11 +37,8 @@ from utils.injected_todos import clear_shown
 from utils import session_store
 from utils.session_title import DEFAULT_MODE as TITLE_DEFAULT, may_set_title
 
-try:
-    from dotenv import load_dotenv
-    load_dotenv()
-except ImportError:
-    pass  # dotenv is optional
+from utils.hook_env import load_hook_env
+load_hook_env()  # only the hooks' own variables from the nearest .env
 
 UUID_PATTERN = re.compile(
     r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$"

@@ -22,11 +22,8 @@ try:
 except Exception:  # utils.mqtt_publish is stdlib-only; this guard is belt and braces
     def post(*a, **k): pass  # no broker available
 
-try:
-    from dotenv import load_dotenv
-    load_dotenv()
-except ImportError:
-    pass
+from utils.hook_env import load_hook_env
+load_hook_env()  # only the hooks' own variables from the nearest .env
 
 DEVICE_NAME = os.getenv("DeNa", "macbook")
 TOOL_FAILURE_TOPIC = f"status/{DEVICE_NAME}/claude/tool_failure"

@@ -136,7 +136,12 @@ Edit/Write calls on this machine: edits made through Bash (`sed -i`,
 | `ELEVENLABS_API_KEY` / `OPENAI_API_KEY` | — | TTS engine selection |
 | `ANTHROPIC_API_KEY` | — | Agent naming / commit messages when Ollama is unavailable |
 
-A `.env` in the working directory is loaded when `python-dotenv` is installed.
+With `python-dotenv` installed, the hooks also read the variables above from a
+`.env`: the first one found walking up from the hooks folder (for an install in
+`~/.claude/hooks`, that reaches `~/.env`). Only the variables the hooks use are
+taken from it (`utils/hook_env.py` lists them), and a variable that's already
+set wins. Nothing else in that file reaches the hook processes. The project
+you're working in doesn't matter: its own `.env` is not read.
 
 ## Feature flags
 

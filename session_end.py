@@ -29,11 +29,8 @@ except Exception:
     def fetch_usage(): return None
     def summarize(_): return {}
 
-try:
-    from dotenv import load_dotenv
-    load_dotenv()
-except ImportError:
-    pass
+from utils.hook_env import load_hook_env
+load_hook_env()  # only the hooks' own variables from the nearest .env
 
 DEVICE_NAME = os.getenv("DeNa", "macbook")
 SESSION_CONTEXT_TOPIC = f"status/{DEVICE_NAME}/claude/session/context"

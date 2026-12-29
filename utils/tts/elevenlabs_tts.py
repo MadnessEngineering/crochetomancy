@@ -10,7 +10,9 @@
 import os
 import sys
 from pathlib import Path
-from dotenv import load_dotenv
+# The hooks folder, for utils.hook_env (this runs as its own uv script).
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+from utils.hook_env import load_hook_env  # only the hooks' own variables from the nearest .env
 
 def main():
     """
@@ -31,7 +33,7 @@ def main():
     """
     
     # Load environment variables
-    load_dotenv()
+    load_hook_env()
     
     # Get API key from environment
     api_key = os.getenv('ELEVENLABS_API_KEY')

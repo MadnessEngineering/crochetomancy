@@ -25,11 +25,8 @@ try:
 except Exception:  # utils.mqtt_publish is stdlib-only; this guard is belt and braces
     def _post(*a, **k): pass
     def _get(*a, **k): return None
-try:
-    from dotenv import load_dotenv
-    load_dotenv()
-except ImportError:
-    pass  # dotenv is optional
+from utils.hook_env import load_hook_env
+load_hook_env()  # only the hooks' own variables from the nearest .env
 
 DEVICE_NAME = os.getenv("DeNa", "macbook")
 NOTIFICATION_TOPIC = f"status/{DEVICE_NAME}/claude/notification"

@@ -9,7 +9,9 @@
 
 import os
 import sys
-from dotenv import load_dotenv
+# The hooks folder, for utils.hook_env (this runs as its own uv script).
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+from utils.hook_env import load_hook_env  # only the hooks' own variables from the nearest .env
 
 
 def prompt_llm(prompt_text):
@@ -22,7 +24,7 @@ def prompt_llm(prompt_text):
     Returns:
         str: The model's response text, or None if error
     """
-    load_dotenv()
+    load_hook_env()
 
     api_key = os.getenv("OPENAI_API_KEY")
     if not api_key:
@@ -128,7 +130,7 @@ Name:"""
     
     try:
         # Use faster model with lower tokens for name generation
-        load_dotenv()
+        load_hook_env()
         api_key = os.getenv("OPENAI_API_KEY")
         if not api_key:
             raise Exception("No API key")
