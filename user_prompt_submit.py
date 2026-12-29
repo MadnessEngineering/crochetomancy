@@ -381,8 +381,9 @@ def main():
                 contexts.append(context)
 
         # Other sessions live in the same repos. Presence is recorded even
-        # without --inject-context, so this session stays visible to them.
-        if _cfg('session_neighbors'):
+        # without --inject-context, so this session stays visible to them;
+        # never with mongo_logging off, which keeps prompts out of Mongo.
+        if _cfg('session_neighbors') and _cfg('mongo_logging'):
             try:
                 from utils import neighbors
                 block = neighbors.prompt_context(input_data, inject=args.inject_context)

@@ -50,7 +50,7 @@ broker with `MADNESS_MQTT_HOST` / `MADNESS_MQTT_PORT` (default
 | Group | Needs | What you get |
 |---|---|---|
 | `core` *(always installed)* | python3 | Session bootstrap + todo context, prompt capture, agent auto-naming, stop-hook autocommit |
-| `mongo` | `pymongo` + a mongod | Every event logged into per-project `claudehooks_*` databases |
+| `mongo` | `pymongo` + a mongod | Every event logged into per-project `claudehooks_*` databases; each prompt told which other sessions share its repos |
 | `mqtt` | a broker at `MADNESS_MQTT_HOST:MADNESS_MQTT_PORT` | The whole lifecycle published to `status/{DeNa}/claude/#` |
 | `omnispindle` | `pymongo` + a mongod | Active todos injected into prompts; Claude tasks mirrored into the `swarmonomicon` todos collection |
 | `tinker` | node | Tinker-mode persona: activation banner, per-prompt mode tracking |
@@ -80,8 +80,8 @@ whole thing at a throwaway directory, which is how the install paths are tested.
 | Hook | Event | Does |
 |---|---|---|
 | `session_start.py` | SessionStart | Refreshes the flag config, optional `git pull` of main, builds todo + git context, sets the session title (per `session_title`), publishes retained session/git context |
-| `user_prompt_submit.py` | UserPromptSubmit | Stores each prompt, names the agent via local Ollama (Anthropic fallback), injects active Omnispindle todos |
-| `pre_tool_use.py` | PreToolUse | Activity heartbeat + tool-call logging |
+| `user_prompt_submit.py` | UserPromptSubmit | Stores each prompt, names the agent via local Ollama (Anthropic fallback), injects active Omnispindle todos and the other sessions live in the same repos |
+| `pre_tool_use.py` | PreToolUse | Activity heartbeat + tool-call logging + session presence |
 | `post_tool_use.py` | PostToolUse | Result logging, heartbeat, agent/tool correlation ids |
 | `post_tool_use_failure.py` | PostToolUseFailure | Failure logging + notification publish |
 | `notification.py` | Notification | Notification logging + MQTT publish (`--notify`) |
@@ -103,6 +103,26 @@ API key is present wins).
 
 See `MONGODB_README.md` for the collection layout and
 `query_mongodb_example.py` for reading your own logs back.
+
+### Other sessions in the same repo
+
+Parallel sessions in one working tree can't see each other. With
+`session_neighbors` on (the default) and `mongo_logging` on, every prompt
+can carry a short block like this:
+
+```
+[Other Claude sessions live in Inventorium in the last 30 min]
+• 4c0f8355 · 3m ago · in Inventorium · asked “fix the chip size on queue cards” · edited src/theme.js
+They share this working tree: check git status / git log before redoing their work.
+```
+
+It lists up to 3 sessions seen in the last 30 minutes that share a repo with
+this one, by their folder or by the files they edited, so a session started
+at the lab root counts in the submodules it edits. A session is listed when
+first seen and again when its prompt or edits change. It only knows about
+Edit/Write calls on this machine: edits made through Bash (`sed -i`,
+`printf >`) aren't seen. The data is `claude_presence.sessions`, described in
+`MONGODB_README.md`.
 
 ## Environment
 
@@ -176,6 +196,9 @@ Every integration is optional at runtime, not just install time:
   expensive case: pymongo burns its full `serverSelectionTimeoutMS` (500 ms)
   before giving up, and on `pre_tool_use`/`post_tool_use` that is 500 ms **per
   tool call**. Reachable mongod costs ~0 — see [Cost per tool call](#cost-per-tool-call).
+  Session presence (`session_neighbors`) adds its own write of ~4 ms when
+  mongod answers; when it can't connect, it skips presence for 60 s
+  (`~/.cache/claude-hooks/presence_down-*` marker) instead of paying again.
 - Broker unreachable → the first publish times out (0.5 s), then every hook
   skips MQTT for 60 s (`~/.claude/.mqtt_down` marker), so an offline laptop
   pays one timeout a minute, not one per tool call.

@@ -18,17 +18,25 @@ one document per session:
   prompt     head of the last prompt, prompt_at when it was sent
   files      the last 20 edits: {path, repo, at}
 
-A TTL index drops a session 7 days after it was last seen. Gated by the
-`session_neighbors` switch. Every function fails silently: presence must
-never block a tool call or a prompt.
+A TTL index drops a session 7 days after it was last seen. The hooks call
+this only while both `session_neighbors` and `mongo_logging` are on: turning
+`mongo_logging` off is how a machine keeps prompts out of Mongo, and this
+stores prompt heads (madnessDesktop's installer seeds it off, too).
+
+Every function fails silently: presence must never block a tool call or a
+prompt. When mongod can't be reached, a marker file makes every hook skip
+presence for DOWN_BACKOFF_SECONDS, so a machine without mongod pays one
+500 ms timeout a minute instead of one per tool call.
 
 Python 3.8 safe: pre_tool_use.py's script header allows it.
 """
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -43,16 +51,43 @@ PROMPT_HEAD = 100
 EDIT_TOOLS = {"Edit": "file_path", "Write": "file_path", "MultiEdit": "file_path",
               "NotebookEdit": "notebook_path"}
 MEMORY_KEY = "@neighbors"    # key in the injected-todos memory (utils/injected_todos.py)
+DOWN_BACKOFF_SECONDS = 60
+MARKER_DIR = Path.home() / ".cache" / "claude-hooks"
 
 
 def _now() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
-def _client():
+def _uri() -> str:
+    return os.getenv("CLAUDE_MONGO_URI", "mongodb://localhost:27017/")
+
+
+def _marker(uri: str) -> Path:
+    return MARKER_DIR / f"presence_down-{hashlib.sha1(uri.encode()).hexdigest()[:10]}"
+
+
+def _is_down(uri: str) -> bool:
+    try:
+        return time.time() - _marker(uri).stat().st_mtime < DOWN_BACKOFF_SECONDS
+    except OSError:
+        return False
+
+
+def _note_failure(uri: str, exc: Exception) -> None:
+    """Start the backoff when mongod couldn't be reached (not on other errors)."""
+    try:
+        from pymongo.errors import ConnectionFailure
+        if isinstance(exc, ConnectionFailure):
+            MARKER_DIR.mkdir(parents=True, exist_ok=True)
+            _marker(uri).touch()
+    except Exception:
+        pass
+
+
+def _client(uri: str | None = None):
     from pymongo import MongoClient
-    uri = os.getenv("CLAUDE_MONGO_URI", "mongodb://localhost:27017/")
-    return MongoClient(uri, serverSelectionTimeoutMS=500, socketTimeoutMS=1000,
+    return MongoClient(uri or _uri(), serverSelectionTimeoutMS=500, socketTimeoutMS=1000,
                        connectTimeoutMS=500)
 
 
@@ -114,12 +149,15 @@ def record_tool(input_data: dict, now: datetime | None = None) -> None:
         if path:
             path = str(Path(cwd, path)) if not os.path.isabs(path) else path
             push = {"path": path, "repo": repo_root(path), "at": now}
+    uri = _uri()
+    if _is_down(uri):
+        return
     client = None
     try:
-        client = _client()
+        client = _client(uri)
         _touch(client, session_id, cwd, now, push_file=push)
-    except Exception:
-        pass
+    except Exception as e:
+        _note_failure(uri, e)
     finally:
         if client is not None:
             client.close()
@@ -217,9 +255,12 @@ def prompt_context(input_data: dict, inject: bool, now: datetime | None = None) 
         return None
     now = now or _now()
     cwd = input_data.get("cwd") or os.getcwd()
+    uri = _uri()
+    if _is_down(uri):
+        return None
     client = None
     try:
-        client = _client()
+        client = _client(uri)
         _touch(client, session_id, cwd, now,
                extra_set={"prompt": prompt_head(input_data.get("prompt")), "prompt_at": now})
         if not inject:
@@ -231,7 +272,8 @@ def prompt_context(input_data: dict, inject: bool, now: datetime | None = None) 
         if remembered != shown:
             save_shown(session_id, MEMORY_KEY, remembered)
         return text
-    except Exception:
+    except Exception as e:
+        _note_failure(uri, e)
         return None
     finally:
         if client is not None:

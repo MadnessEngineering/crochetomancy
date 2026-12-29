@@ -90,6 +90,20 @@ Full chat transcripts (stored when using `--chat` flag).
 Subagent chat transcripts.
 - Similar structure to `chat_transcript`
 
+## Session presence: `claude_presence.sessions`
+
+One database for every project, unlike the per-cwd `claudehooks_*` logs:
+`utils/neighbors.py` keeps one document per session so the prompt hook can
+tell a session which other sessions share its repos (switch
+`session_neighbors`; it writes only while `mongo_logging` is on too).
+- `_id`: session id
+- `cwd`, `repo`: where the session runs, and that folder's git top-level
+- `last_seen`: last tool call or prompt
+- `prompt`, `prompt_at`: the first 100 characters of the last prompt, and when
+- `files`: the last 20 Edit/Write/MultiEdit/NotebookEdit targets, as `{path, repo, at}`
+- A TTL index on `last_seen` deletes a session 7 days after it was last seen.
+- Set `CLAUDE_PRESENCE_DB` to use another database (the tests do).
+
 ## Tool Use Tracking
 
 The `pre_tool_use.py` and `post_tool_use.py` hooks work together to create a complete record:

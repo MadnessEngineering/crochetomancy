@@ -26,6 +26,7 @@ import utils.injected_todos as memory  # noqa: E402
 import utils.neighbors as nb  # noqa: E402
 
 memory._DIR = Path(tempfile.mkdtemp()) / "injected"
+nb.MARKER_DIR = Path(tempfile.mkdtemp())
 root = Path(tempfile.mkdtemp()).resolve()
 
 
@@ -132,9 +133,31 @@ try:
     assert len(doc["files"]) == nb.KEEP_FILES
     print(f"ok  edits capped at {nb.KEEP_FILES} per session")
 
+    # ── unreachable mongod: one timeout, then skipped for the backoff ────────
+    import time
+    os.environ["CLAUDE_MONGO_URI"] = "mongodb://127.0.0.1:1/"   # nothing listens on port 1
+    try:
+        t = time.perf_counter()
+        tool("dddd4444-d", other, other / "y.py", 17)
+        first = time.perf_counter() - t
+        assert nb._marker(nb._uri()).exists(), "no backoff marker after a failed connect"
+        t = time.perf_counter()
+        for _ in range(5):
+            tool("dddd4444-d", other, other / "y.py", 17)
+            assert prompt("dddd4444-d", other, "x", 17) is None
+        rest = (time.perf_counter() - t) / 10
+        assert rest < 0.05, f"backoff not honored: {rest * 1000:.0f} ms per call"
+    finally:
+        del os.environ["CLAUDE_MONGO_URI"]
+    assert nb._marker(nb._uri()) != nb._marker("mongodb://127.0.0.1:1/")  # per URI
+    print(f"ok  unreachable mongod: first call {first * 1000:.0f} ms, then {rest * 1000:.1f} ms while backed off")
+
     # ── the real hook scripts, as two sessions in a scratch repo ────────────
+    # A throwaway HOME, so the hooks read default switches and keep their
+    # memory and markers out of the real ~/.claude and ~/.cache.
     scratch = mkrepo(root / "scratchrepo")
-    env = {**os.environ, "CLAUDE_PRESENCE_DB": TEST_DB}
+    fake_home = Path(tempfile.mkdtemp())
+    env = {**os.environ, "CLAUDE_PRESENCE_DB": TEST_DB, "HOME": str(fake_home)}
 
     def hook(script, payload, *args):
         r = subprocess.run([sys.executable, str(HOOKS / script), *args], input=json.dumps(payload),
@@ -151,9 +174,17 @@ try:
     ctx = json.loads(out)["hookSpecificOutput"]["additionalContext"]
     assert "• e2e-one · just now · in scratchrepo · asked “write the parser” · edited parser.py" in ctx, ctx
     print("ok  hook scripts: session two's prompt is told session one is writing parser.py")
+
+    # mongo_logging off (madnessDesktop's seed) means no presence at all.
+    (fake_home / ".claude").mkdir(exist_ok=True)
+    (fake_home / ".claude" / "hooks_config.json").write_text(json.dumps({"mongo_logging": False}))
+    hook("user_prompt_submit.py", {"session_id": "e2e-gated", "cwd": str(scratch),
+                                   "prompt": "secret plans"}, "--inject-context")
+    hook("pre_tool_use.py", {"session_id": "e2e-gated", "cwd": str(scratch), "tool_name": "Write",
+                             "tool_input": {"file_path": str(scratch / "plans.py")}})
+    assert client[TEST_DB][nb.COLLECTION].find_one({"_id": "e2e-gated"}) is None
+    print("ok  hook scripts: with mongo_logging off, nothing is written to presence")
 finally:
     client.drop_database(TEST_DB)
     client.drop_database("claudehooks_scratchrepo")  # mongo_logging's per-cwd log of the e2e run
-    for sid in ("e2e-one", "e2e-two"):                # the hook subprocesses use the real memory dir
-        (Path.home() / ".cache" / "claude-hooks" / "injected" / f"{sid}.json").unlink(missing_ok=True)
     client.close()

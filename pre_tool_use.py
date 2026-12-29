@@ -103,8 +103,9 @@ def main():
             except Exception:
                 pass
 
-        # Presence for the prompt hook's neighbors block (utils/neighbors.py)
-        if _cfg('session_neighbors'):
+        # Presence for the prompt hook's neighbors block (utils/neighbors.py).
+        # mongo_logging off means "no prompts or tool I/O in Mongo": honor it.
+        if _cfg('session_neighbors') and _cfg('mongo_logging'):
             try:
                 from utils import neighbors
                 neighbors.record_tool(input_data)
