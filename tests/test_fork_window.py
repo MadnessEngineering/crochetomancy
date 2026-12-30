@@ -40,12 +40,34 @@ class ForkInShellomancyTest(unittest.TestCase):
             os.environ, {"WARP_LOCAL_CONTROL_DISCOVERY_DIR": str(self.dir)}
         )
         self.env.start()
+        self.claude_dir = mock.patch.object(fork_window, "CLAUDE_DIR", self.dir)
+        self.claude_dir.start()
         self.app = _load_fake_app()(self.dir)
 
     def tearDown(self):
         self.app.close()
+        self.claude_dir.stop()
         self.env.stop()
         self.tmp.cleanup()
+
+    def _no_key_window(self, windows):
+        """Untargeted tab.create is refused, as the app does with no key window."""
+
+        def reply(envelope):
+            kind = envelope["action"]["kind"]
+            if kind == "window.list":
+                return {"status": "ok", "data": {"windows": windows}}
+            if kind == "tab.create" and "window" not in envelope["target"]:
+                return {
+                    "status": "error",
+                    "error": {"code": "ambiguous_target", "message": "no active window"},
+                }
+            return {"status": "ok", "data": {"created": True}}
+
+        self.app.reply = reply
+
+    def _kinds(self):
+        return [envelope["action"]["kind"] for _, _, envelope in self.app.http_requests]
 
     def test_opens_tab_running_claude_attach(self):
         self.app.write_record()
@@ -76,6 +98,41 @@ class ForkInShellomancyTest(unittest.TestCase):
         self.assertFalse(
             fork_window.open_fork_in_shellomancy("1f8b2155", "/tmp", "anathesmelt", "blue")
         )
+        self.assertEqual(self._kinds(), ["tab.create"])
+        log = (self.dir / fork_window.LOG_NAME).read_text()
+        self.assertIn("1f8b2155", log)
+        self.assertIn("insufficient_permissions", log)
+
+    def test_without_a_key_window_parks_the_tab_in_quake_unfocused(self):
+        self._no_key_window([
+            {"window_id": "1", "is_quake": False},
+            {"window_id": "0", "is_quake": True},
+        ])
+        self.app.write_record()
+        self.assertTrue(
+            fork_window.open_fork_in_shellomancy("1f8b2155", "/tmp", "anathesmelt", "blue")
+        )
+        self.assertEqual(self._kinds(), ["tab.create", "window.list", "tab.create"])
+        retry = self.app.http_requests[2][2]
+        self.assertEqual(retry["target"], {"window": {"type": "id", "id": "0"}})
+        self.assertIs(retry["action"]["params"]["focus"], False)
+        self.assertEqual(retry["action"]["params"]["title"], "⑂ anathesmelt 1f8b2155")
+
+    def test_without_a_key_window_or_quake_uses_the_first_window(self):
+        self._no_key_window([{"window_id": "3", "is_quake": False}, {"window_id": "4"}])
+        self.app.write_record()
+        self.assertTrue(
+            fork_window.open_fork_in_shellomancy("1f8b2155", "/tmp", "anathesmelt", "blue")
+        )
+        self.assertEqual(self.app.http_requests[2][2]["target"], {"window": {"type": "id", "id": "3"}})
+
+    def test_without_any_window_declines(self):
+        self._no_key_window([])
+        self.app.write_record()
+        self.assertFalse(
+            fork_window.open_fork_in_shellomancy("1f8b2155", "/tmp", "anathesmelt", "blue")
+        )
+        self.assertIn("ambiguous_target", (self.dir / fork_window.LOG_NAME).read_text())
 
 
 class OpenForkWindowTest(unittest.TestCase):

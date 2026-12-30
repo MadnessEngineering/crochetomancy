@@ -35,6 +35,13 @@ running, the fork opens as a new TAB there via its local-control API
 (`shellomancy_client.open_tab`), no launch config or watcher delay. If it isn't
 running or anything fails, the Warp window path above runs instead. Disable with
 `"fork_shellomancy": false` in hooks_config.
+
+An untargeted `tab.create` lands in the key window, and with no key window and more
+than one window (quake + main) the app refuses it. That is the usual state by the time
+this hook runs: SessionStart spends seconds before reaching here, long enough to have
+dismissed the quake window, and a /fork sent from the phone finds the app in the
+background. So on that refusal the tab goes to the quake window (else the first one)
+without raising the app. Failures are appended to `<config dir>/fork_window.log`.
 """
 
 import json
@@ -60,6 +67,8 @@ SHELLOMANCY_CLIENT_DIR = (
 )
 # Session ids are UUIDs; the id8 goes into a shell command, so accept hex only.
 SHORT_ID_RE = re.compile(r"[0-9a-f]{8}")
+NO_KEY_WINDOW_CODES = {"ambiguous_target", "missing_target"}
+LOG_NAME = "fork_window.log"
 
 # Warp tab colors are ANSI-named; map Claude Code's /color palette onto them.
 WARP_TAB_COLORS = {
@@ -125,22 +134,53 @@ def _shellomancy_client():
     return shellomancy_client
 
 
+def _log(short_id, message):
+    try:
+        stamp = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+        with open(CLAUDE_DIR / LOG_NAME, "a") as log:
+            log.write(f"{stamp} {short_id} {message}\n")
+    except Exception:
+        pass
+
+
+def _parking_window_id(client, instance):
+    """The quake window's id, else the first window's, else None."""
+    windows = client.send("window.list", instance=instance).get("windows") or []
+    quake = [window for window in windows if window.get("is_quake")]
+    for window in quake + windows:
+        if window.get("window_id") is not None:
+            return str(window["window_id"])
+    return None
+
+
 def open_fork_in_shellomancy(short_id, cwd, project, color, kind="fork"):
     """Open the fork as a Shellomancy tab. True only if the app accepted it."""
     client = _shellomancy_client()
     if client is None:
         return False
     try:
-        if not client.list_instances():
+        instances = client.list_instances()
+        if not instances:
             return False
-        client.open_tab(
+        tab = dict(
             command=_attach_command(short_id),
             cwd=str(cwd),
             title=_tab_title(project, short_id, kind),
             color=WARP_TAB_COLORS.get(color, "blue"),
+            instance=instances[0],
         )
+        try:
+            client.open_tab(**tab)
+        except client.ShellomancyError as err:
+            if err.code not in NO_KEY_WINDOW_CODES:
+                raise
+            window_id = _parking_window_id(client, instances[0])
+            if window_id is None:
+                raise
+            client.open_tab(**tab, window_id=window_id, focus=False)
         return True
-    except Exception:
+    except Exception as err:
+        _log(short_id, f"shellomancy tab failed, falling back to Warp: {err}")
         return False
 
 
